@@ -1,0 +1,49 @@
+services:
+  agent:
+    build: .
+    command: python agent_worker.py
+    environment:
+      GATEWAY_URL: http://gateway:8000
+    networks:
+      - agent_network
+    depends_on:
+      - gateway
+
+  gateway:
+    build: .
+    command: uvicorn gateway:app --host 0.0.0.0 --port 8000
+    environment:
+      DATABASE_URL: postgresql://gateway_user:lab_password@db:5432/lab
+    networks:
+      - agent_network
+      - database_network
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: admin_lab_password
+      POSTGRES_DB: lab
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - database_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lab"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+networks:
+  agent_network:
+    internal: true
+
+  database_network:
+    internal: true
+
+volumes:
+  db_data:
