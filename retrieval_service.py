@@ -11,7 +11,11 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 app = FastAPI()
 FastAPIInstrumentor.instrument_app(app)
 
-provider = setup_telemetry("retrieval-service")
+# retrieval_service.py
+
+provider = setup_telemetry(
+    service_name="retrieval-service"
+)
 
 tracer = trace.get_tracer(__name__)
 

@@ -9,7 +9,9 @@ from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
 HTTPXClientInstrumentor().instrument()
 
-provider = setup_telemetry("agent-service")
+provider = setup_telemetry(
+    service_name="agent-service"
+)
 
 tracer = trace.get_tracer(__name__)
 
