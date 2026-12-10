@@ -103,3 +103,128 @@ A: If the Collector receives SIGKILL, its in-memory sending queue is destroyed. 
 An independent manifest can help us detect the missing requests, but it cannot recover their contents unless we also retain replayable payloads.
 
 To improve crash recovery, I would introduce a persistent sending queue backed by durable storage and verify that queued requests survive process restarts. I would also examine the remaining acknowledgement and persistence boundaries.
+
+
+
+### Q1 — Timeout ambiguity
+
+An HTTP request times out after three seconds. Can the client conclude that the backend did not execute the requested operation? Why?
+
+A: No. A timeout only indicates that the client did not receive a response within the expected time.
+
+The request might never have reached the backend, the backend might still be processing it, or the operation might have completed successfully but the acknowledgement was lost.
+
+Therefore, I would treat a timeout as a potentially ambiguous outcome rather than definitive evidence of execution failure.
+
+
+### Q2 — Exponential backoff
+
+Why is exponential backoff generally preferable to immediate retry when a downstream dependency is overloaded?
+
+A: When a downstream dependency is overloaded, immediate retries introduce additional traffic and compete with the resources needed to process existing requests.
+
+Exponential backoff progressively increases the delay between attempts, reducing retry pressure and giving the dependency an opportunity to recover.
+
+This helps prevent cascading failures, queue saturation, and unnecessary resource consumption.
+
+
+### Q3 — Jitter
+
+If 1,000 clients all use exponential backoff, why might they still overwhelm the backend? What does jitter solve that exponential backoff alone does not?
+
+A: Exponential backoff alone can still produce synchronized retry bursts because clients experiencing the same failure may calculate identical retry intervals.
+
+Jitter introduces randomness into those intervals, spreading retry traffic across time and reducing the thundering herd effect.
+
+It does not necessarily reduce the total number of retries, but it reduces their concentration.
+
+
+### Q4 — Retry budgets
+
+What is the difference between a per-attempt timeout, maximum attempts, an overall deadline and a system-wide retry budget?
+
+A: A per-attempt timeout limits the duration of one remote call. Maximum attempts limits the total number of attempts for a logical request.
+
+An overall deadline limits the total time spent across attempts and backoff periods.
+
+A system-wide retry budget controls aggregate retry traffic across many concurrent requests, preventing individually valid retry policies from collectively overwhelming a dependency.
+
+
+### Q5 — Retry amplification
+
+There are four synchronous service layers, each configured with three total attempts. What is the worst-case number of calls reaching the final dependency? How would you prevent this problem?
+
+A: The worst-case number is 81 calls, because retries are nested across four synchronous service layers, resulting in three to the power of four.
+
+I would prevent retry amplification by assigning retry responsibility deliberately, propagating end-to-end deadlines, and enforcing retry budgets.
+
+I would avoid allowing every service layer to independently retry the entire downstream operation.
+
+
+### Q6 — Idempotency
+
+Why is this code insufficient for guaranteeing idempotency under concurrent requests?
+if not database.exists(event_id):    database.insert(event_id, payload)
+
+How would you fix it?
+
+A: This implementation contains a check-then-act race condition. Two concurrent workers could both observe that the event does not exist and then insert it.
+
+I would enforce uniqueness at the database level using a primary key or unique constraint on the idempotency key, combined with an atomic insert or upsert.
+
+If the operation includes multiple related database changes, I would also execute them within an appropriate transaction.
+
+
+### Q7 — Partial success
+
+The Collector receives a batch of 100 Spans. It accepts 90 and returns HTTP 200 with rejectedSpans = 10.
+
+Should the sender retry all 100 Spans? Why or why not?
+
+A: No. An OTLP partial-success response means that some telemetry was already accepted, and the protocol prohibits automatically retrying the entire request.
+
+Retrying all 100 spans could duplicate the 90 accepted spans. Moreover, the response may provide only the rejected count rather than the identities of the rejected spans.
+
+I would record the partial failure and investigate the rejection reason instead of blindly replaying the batch.
+
+
+
+### Q8 — Queue vs. retry
+
+The Collector has a sending queue with a capacity of 1,000 requests, but retry_on_failure is disabled.
+
+Jaeger becomes unavailable for ten seconds. Does the existence of the queue guarantee that all accepted requests will be delivered after Jaeger recovers?
+
+A: No. A sending queue only buffers pending requests. If retries are disabled, a consumer may dequeue a request, attempt delivery, and discard it when the export fails.
+
+Therefore, queue capacity alone does not guarantee recovery after a downstream outage.
+
+
+### Q9 — Persistence vs. retry
+
+The Collector has an excellent retry policy with exponential backoff, jitter and a 300-second retry budget. However, it receives SIGKILL before completing an export.
+
+Can retry alone recover the pending data?
+
+A: No. Retry alone cannot recover pending data after SIGKILL because the process responsible for executing the retry has terminated.
+
+If the pending payloads and retry state are stored only in memory, they are lost.
+
+I would use persistent queue storage or a durable replay mechanism so that a restarted process can recover pending requests. I would also use idempotency to handle operations whose remote outcome was uncertain at the time of the crash.
+
+
+### Q10 — Agent reliability
+
+An Agent calls a payment tool. The payment service successfully transfers $100, but the Agent receives a timeout.
+
+How would you design the retry and idempotency mechanism to prevent the customer from being charged twice? What evidence would an independent evaluator need to verify the outcome?
+
+A: First, I would assign a stable idempotency key to the logical payment intent and persist it before execution. Every retry would reuse that same key.
+
+Since a timeout does not prove that the payment failed, I would transition the workflow into an unknown or reconciliation state rather than immediately creating another payment.
+
+The payment service must enforce idempotency at the authoritative side-effect boundary, using atomic storage operations or an appropriate downstream payment-provider guarantee.
+
+For distributed worker execution, I would also use durable workflow state, heartbeats, leases, and fencing tokens where appropriate. Heartbeats help detect potential worker failures, while fencing tokens prevent stale workers from modifying protected resources. These mechanisms complement idempotency rather than replace it.
+
+Finally, an independent evaluator would compare the user-authorized payment intent against authoritative ledger records to verify that exactly one payment was committed with the correct amount, currency, and destination. I would not rely solely on the Agent's reported status or tracing data.
