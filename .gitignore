@@ -23,3 +23,6 @@ __pycache__/
 *.log
 .coverage
 htmlcov/
+
+experiments/lab04b/retry_lab.db*
+/retry-*.jsonl
