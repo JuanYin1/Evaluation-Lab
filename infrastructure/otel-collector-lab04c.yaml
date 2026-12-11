@@ -1,0 +1,51 @@
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/storage
+    create_directory: true
+    fsync: true
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  debug:
+    verbosity: detailed
+
+  otlp/jaeger:
+    endpoint: jaeger:4317
+
+    tls:
+      insecure: true
+
+    timeout: 3s
+
+    sending_queue:
+      enabled: true
+      num_consumers: 1
+      queue_size: 100
+
+      storage: file_storage
+
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 5s
+      max_elapsed_time: 300s
+
+service:
+  extensions: [file_storage]
+
+  telemetry:
+    metrics:
+      address: "0.0.0.0:8888"
+      level: detailed
+
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug, otlp/jaeger]
