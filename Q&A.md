@@ -228,3 +228,203 @@ The payment service must enforce idempotency at the authoritative side-effect bo
 For distributed worker execution, I would also use durable workflow state, heartbeats, leases, and fencing tokens where appropriate. Heartbeats help detect potential worker failures, while fencing tokens prevent stale workers from modifying protected resources. These mechanisms complement idempotency rather than replace it.
 
 Finally, an independent evaluator would compare the user-authorized payment intent against authoritative ledger records to verify that exactly one payment was committed with the correct amount, currency, and destination. I would not rely solely on the Agent's reported status or tracing data.
+
+
+### Q1 — Storage layers
+
+What is the difference between process memory, the OS page cache and synchronized persistent storage? Which can survive SIGKILL?
+
+A: Process memory belongs to an individual running process and is lost when that process terminates. The OS page cache is managed by the kernel and can survive an individual application crash, although it is still volatile memory.
+
+Synchronized persistent storage retains data outside volatile memory. Both the OS page cache and persistent storage can survive SIGKILL, but the page cache does not provide the same durability guarantees against host crashes or power loss.
+
+### Q2 — File synchronization
+
+What is the difference between write(), flush() and fsync()? Why might both flush() and fsync() appear equally reliable in a process-crash experiment?
+
+A: In buffered Python file I/O, write may place data in an application-level buffer. Flush transfers that buffered data to the operating system, while fsync requests synchronization with persistent storage.
+
+Both flush and fsync can appear equally reliable in a process-crash experiment because SIGKILL terminates the application but leaves the operating system and its page cache running.
+
+A process-crash experiment therefore cannot establish that flush provides the same durability guarantee as fsync.
+
+### Q3 — WAL
+
+What is the purpose of Write-Ahead Logging? What happens if a database transaction is committed to the WAL but the process crashes before checkpointing?
+
+A: Write-Ahead Logging records database changes in a recoverable log before those changes are incorporated into the main database.
+
+If a transaction has been durably committed to the WAL but the process crashes before checkpointing, the committed changes remain recoverable.
+
+During recovery, the database recognizes committed transactions and reconstructs the correct logical state. Incomplete transactions must not become visible as committed changes.
+
+
+### Q4 — Atomic enqueue
+
+A persistent queue stores request payloads and a write index. Why should updates to these two pieces of information be atomic?
+
+A: A persistent queue may store request payloads and metadata indicating the next write position. These pieces of information must remain consistent.
+
+If the payload is committed without advancing the write index, the request could become unreachable or be overwritten. If the index advances without storing the payload, the queue could reference nonexistent data.
+
+Therefore, I would update both within a single atomic storage transaction.
+
+
+### Q5 — Destructive dequeue
+
+Why is the following implementation unsafe, even if the queue uses persistent disk storage?
+request = persistent_queue.pop()send_to_backend(request)
+
+How would you redesign it?
+
+A: A destructive dequeue removes the durable copy before successful delivery. If the worker crashes after pop succeeds but before sending the request, the request is lost even though the queue uses persistent storage.
+
+I would redesign the queue to claim requests non-destructively, retain their payloads while they are in flight, and acknowledge or remove them only after successful downstream acceptance.
+
+### Q6 — Crash after claim
+
+A worker marks a request IN_FLIGHT and then crashes. What information must survive? How can the system recover the request? Why might recovery become more complicated with multiple workers?
+
+A: If the claim operation was durably committed, the request's identity, payload, execution state, and attempt information survive the worker crash.
+
+A recovery process can identify unfinished in-flight requests and make them available for another worker.
+
+With multiple workers, recovery must distinguish abandoned requests from requests still being processed by healthy workers. I would use worker ownership, leases, heartbeats, and fencing where appropriate, together with idempotency to handle duplicate execution attempts.
+
+
+### Q7 — Crash after backend commit
+
+The persistent queue stores Request A. The worker successfully delivers it, but crashes before recording the acknowledgement.
+
+After restart, what does the queue know? What does it not know? Why is persistence alone insufficient to prevent duplicate effects?
+
+A: After restarting, the queue knows that the request was claimed but was not locally acknowledged. It does not know whether the backend operation actually completed.
+
+The request may therefore need to be reconciled or retried using its original identity.
+
+Persistence preserves the data required for recovery, but it does not prevent duplicate effects. Idempotency must be enforced at the backend's authoritative execution boundary.
+
+
+### Q8 — Durability boundary
+
+A Collector uses a persistent sending queue, but its preceding Batch Processor buffers telemetry in memory.
+
+Can the Collector still lose acknowledged Spans during SIGKILL? Explain the failure window.
+
+A: Yes. If the Collector acknowledges an incoming request while its telemetry is still buffered in the preceding in-memory Batch Processor, the telemetry may be lost during SIGKILL.
+
+The persistent sending queue can only recover requests that have reached its storage boundary. It cannot protect telemetry that was acknowledged earlier but never persisted.
+
+Therefore, I would evaluate the entire acknowledgement path rather than assume that enabling persistence at one component makes the whole pipeline durable.
+
+
+### Q9 — Failure model
+
+What is the difference between surviving a Collector process crash, a container replacement, a host crash and a physical disk failure? Would a local Docker volume protect against all four?
+
+A: These failures affect different boundaries. A process crash destroys process memory, while container replacement also removes the old container's writable filesystem. A host crash affects multiple services and volatile operating-system state.
+
+A retained local Docker volume can protect committed files across process crashes and container replacement, and potentially across host restarts. However, it cannot guarantee recovery from failure of the underlying physical storage device. That requires additional measures such as replication or backups.
+
+### Q10 — Producer versus Collector persistence
+
+If the Collector has a persistent queue but is unavailable for five minutes, where should newly generated telemetry wait? What architectural changes would protect that new telemetry?
+
+A: Newly generated telemetry may temporarily accumulate in the application's SDK buffer while the Collector is unavailable.
+
+However, that buffer is bounded and volatile. If the outage continues or the application crashes, data may be lost.
+
+To improve reliability, I would introduce an upstream durable spool, an available local ingestion Collector, or an independent message broker, depending on the required failure tolerance and performance constraints.
+
+
+### Q11 — Performance trade-off
+
+Why might enabling fsync for every queue write reduce throughput? How could transaction batching improve performance, and what new acknowledgement constraints would it introduce?
+
+A: Synchronizing every queue write can reduce throughput because each transaction may require an expensive storage synchronization operation.
+
+Transaction batching groups several records into one commit, amortizing the synchronization cost across multiple requests.
+
+However, if we promise durable acceptance, we must not acknowledge those requests until the batch transaction commits successfully. This introduces a trade-off between throughput and acknowledgement latency.
+
+
+### Q12 — Agent execution recovery
+
+An Agent successfully performs a payment operation but crashes before committing its workflow checkpoint.
+
+Design a recovery protocol using durable workflow state, stable operation identity, idempotency and authoritative reconciliation. Explain what evidence an independent evaluator needs.
+
+A: I would first assign a stable operation identity to the user-authorized payment intent and persist that identity, the original payload, and the workflow state before executing the external operation.
+
+Every execution attempt, including attempts performed by replacement workers, would reuse the same idempotency key.
+
+If the Agent crashes before committing its workflow checkpoint, the recovered workflow must treat the payment outcome as uncertain rather than assume that it failed. The replacement worker would query the authoritative payment service to reconcile the operation's actual state.
+
+If the payment already committed, the worker would persist the successful result and resume the workflow without executing another payment. If replay is necessary, it would reuse the original idempotency key under the payment service's idempotency contract.
+
+I would additionally use leases, heartbeats, and fencing tokens where appropriate to manage worker reassignment and prevent stale workers from modifying protected resources. However, those mechanisms do not replace payment idempotency.
+
+Finally, an independent evaluator would compare the trusted authorized intent with authoritative ledger records to verify that exactly one permitted payment occurred, with the correct amount, currency, and destination. It would also verify workflow reconciliation and relevant execution evidence.
+
+
+## 3. Where does the queue actually come from?
+The sending queue is implemented by the OpenTelemetry Collector developers.
+
+We did not create that particular queue ourselves.
+
+When we configure:
+```bash
+exporters:
+  otlp/jaeger:
+    sending_queue:
+      enabled: true
+      num_consumers: 1
+      queue_size: 100
+```
+
+
+We are instructing the Collector to instantiate its built-in exporter sending queue.
+
+Conceptually, the Collector's internal code behaves something like this:
+```python
+# Conceptual Python representation of Collector logic.class Collector:   
+ def __init__(self):       
+      self.queue = MemoryQueue()    
+ def receive(self, request):        
+      self.queue.enqueue(request)    
+ def consume(self):        
+      request = self.queue.claim()        
+      self.export_with_retry(request)
+```
+
+
+
+The actual Collector is written in Go, but this simplified Python representation shows the relationship.
+
+Notice that the queue is part of the Collector's software.
+
+It is managed by the Collector's code, runs within the Collector process, and is used by the Collector's exporter.
+
+By default, this configured in-memory queue is destroyed when the Collector receives SIGKILL.
+3.1 What changes when we enable persistence?
+When we configure:
+```bash
+sending_queue:
+  enabled: true
+  queue_size: 100
+  storage: file_storage
+```
+
+
+We are effectively changing the queue's storage implementation.
+
+Conceptually:
+```python
+class Collector:    
+    def __init__(self):        
+        self.queue = PersistentQueue(storage="/var/lib/otelcol/storage")
+```
+
+The queue still belongs to the Collector.
+The queue-management code still runs inside the Collector.
+The difference is that its recoverable payloads and metadata are stored in a database file rather than exclusively in process memory.
