@@ -27,3 +27,6 @@ htmlcov/
 experiments/lab04b/retry_lab.db*
 /retry-*.jsonl
 experiments/lab04c/data/*
+
+experiments/lab04d/*.db*
+/lab04d-*.jsonl
