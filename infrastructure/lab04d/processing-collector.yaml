@@ -1,0 +1,48 @@
+receivers:
+  kafka:
+    brokers:
+      - kafka:19092
+
+    protocol_version: 2.0.0
+    topic: lab04d-spans
+    encoding: otlp_proto
+
+    group_id: lab04d-tracing
+    initial_offset: earliest
+
+    autocommit:
+      enable: true
+      interval: 1s
+
+    message_marking:
+      after: true
+      on_error: false
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+
+    tls:
+      insecure: true
+
+    timeout: 3s
+
+    sending_queue:
+      enabled: false
+
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 5s
+      max_elapsed_time: 30s
+
+service:
+  telemetry:
+    metrics:
+      address: "0.0.0.0:8888"
+      level: detailed
+
+  pipelines:
+    traces:
+      receivers: [kafka]
+      exporters: [otlp/jaeger]

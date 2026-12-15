@@ -1,0 +1,106 @@
+services:
+  ingestion-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+
+    command:
+      - "--config=/etc/otelcol/config.yaml"
+
+    volumes:
+      - ./ingestion-collector.yaml:/etc/otelcol/config.yaml:ro
+
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+      - "127.0.0.1:8888:8888"
+
+    depends_on:
+      - kafka
+
+  processing-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+
+    command:
+      - "--config=/etc/otelcol/config.yaml"
+
+    volumes:
+      - ./processing-collector.yaml:/etc/otelcol/config.yaml:ro
+
+    ports:
+      - "127.0.0.1:8889:8888"
+
+    depends_on:
+      - kafka
+      - jaeger
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+
+    ports:
+      - "127.0.0.1:16686:16686"
+  kafka-init:
+    image: alpine:3.21
+    user: "0:0"
+
+    volumes:
+      - kafka_data:/data
+
+    command:
+      - sh
+      - -c
+      - chown -R 1000:1000 /data
+
+    restart: "no"
+
+  kafka:
+    image: apache/kafka:3.9.0
+
+    ports:
+      - "127.0.0.1:9092:9092"
+        
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+    environment:
+      KAFKA_NODE_ID: 1
+
+      KAFKA_PROCESS_ROLES: broker,controller
+
+      KAFKA_LISTENERS: >-
+        CONTROLLER://:29093,
+        INTERNAL://:19092,
+        EXTERNAL://:9092
+
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:19092,EXTERNAL://127.0.0.1:9092"
+
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: >-
+        CONTROLLER:PLAINTEXT,
+        INTERNAL:PLAINTEXT,
+        EXTERNAL:PLAINTEXT
+
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+
+volumes:
+  kafka_data:
