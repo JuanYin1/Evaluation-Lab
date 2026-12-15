@@ -428,3 +428,128 @@ class Collector:
 The queue still belongs to the Collector.
 The queue-management code still runs inside the Collector.
 The difference is that its recoverable payloads and metadata are stored in a database file rather than exclusively in process memory.
+
+
+### Q1 — Queue versus log
+
+What is the difference between a traditional persistent sending queue and Kafka's partition log? Why can two independent consumer groups read the same Kafka records?
+
+A: A traditional persistent sending queue retains pending requests until they are successfully processed, after which their storage can be reclaimed. Kafka uses a partitioned append-only log where consuming a record does not immediately remove it.
+
+Each consumer group maintains independent offsets, allowing multiple applications to consume or replay the same retained records.
+
+### Q2 — Partitions versus replicas
+
+A Kafka topic has three partitions and a replication factor of one. Does that mean Kafka stores three copies of each record? Explain the difference.
+
+A: No. Three partitions with a replication factor of one means the topic is divided into three logical logs, with only one copy of each partition.
+
+Partitioning helps distribute workloads and enables consumer parallelism, while replication maintains additional copies of the same partition for fault tolerance. The number of consumers is independent of the replication factor.
+
+### Q3 — Offset semantics
+
+A consumer reads a record at offset 10 and successfully processes it. What offset should it commit? What does that committed offset represent?
+
+A: No. If offset 11 has already been committed successfully, normal consumer-group recovery resumes from offset 11 and skips offset 10.
+
+The record at offset 10 does not necessarily disappear from Kafka because consumer offset commitment is independent of record retention.
+
+This is why I would commit offsets only after successful processing and use explicit reconciliation or replay when incorrect offset commitment has occurred.
+
+### Q4 — Premature offset commitment
+
+A consumer commits offset 11 and crashes before processing the record at offset 10. Will the normal recovery of that consumer group process offset 10? Does the record necessarily disappear from Kafka?
+
+A: No. If offset 11 has already been committed successfully, normal consumer-group recovery resumes from offset 11 and skips offset 10.
+
+The record at offset 10 does not necessarily disappear from Kafka because consumer offset commitment is independent of record retention.
+
+This is why I would commit offsets only after successful processing and use explicit reconciliation or replay when incorrect offset commitment has occurred.
+
+
+### Q5 — Lost processing acknowledgement
+
+A consumer processes an external payment, but crashes before committing its Kafka offset. What will happen when another consumer takes over? Which identity must remain stable?
+
+A: Because the consumer crashed before committing its Kafka offset, the replacement consumer may process the same record again.
+
+I would preserve the original payment operation ID and idempotency key across both attempts. Before repeating the external payment, I would reconcile its status with the payment service or safely replay it under the service's idempotency contract.
+
+Once the payment outcome is confirmed, I would commit the next Kafka offset.
+
+
+### Q6 — Producer idempotency
+
+If Kafka producer idempotency is enabled, does that prevent an external database consumer from inserting the same logical operation twice? Why?
+
+A: No. Kafka producer idempotency protects against duplicate records caused by eligible producer retries. It does not prevent a consumer from replaying a record and repeating an external database operation.
+
+The external database or payment service must enforce its own application-level idempotency.
+
+### Q7 — Replication
+
+A topic has replication factor three, min.insync.replicas=2 and acks=all.
+
+Assuming a functioning controller quorum and an eligible leader, what happens when the ISR decreases from three replicas to two, and then from two replicas to one?
+
+A: With a replication factor of three, minimum ISR of two, and acks set to all, writes can continue when the ISR decreases from three to two.
+
+If it decreases to one, the minimum replication requirement is no longer satisfied, so qualifying writes cannot be acknowledged successfully. 
+
+### Q8 — Physical durability
+
+Does acks=all guarantee that every broker has performed fsync() for the record? How does this relate to our Lab 04-C storage experiment?
+
+A: No. Acks set to all requires acknowledgement from the current in-sync replicas, but this does not necessarily mean that each replica has performed an fsync.
+
+Kafka replication and local disk synchronization are separate durability mechanisms. The actual protection depends on replication, storage synchronization policies, and whether replicas are deployed across independent failure domains.
+
+### Q9 — Consumer groups
+
+A topic has four partitions and six consumers in the same group. How many consumers can receive partition assignments? What happens when an assigned consumer crashes?
+
+A:At most four consumers can actively consume assigned partitions within the group. The remaining two may be idle.
+
+If an assigned consumer crashes, Kafka can detect its departure and rebalance partition assignments among surviving group members, which resume from committed offsets.
+
+### Q10 — Architecture design
+
+Our system is:
+Agent → Collector A → Kafka → Collector B → Jaeger
+
+
+For each of these failures, explain which component owns the data and how recovery could occur:
+- Collector A crashes.
+- Collector B crashes.
+- Kafka temporarily becomes unavailable.
+- Jaeger becomes unavailable.
+- A Kafka broker loses its disk.
+
+Failure	Where recoverable data may exist	Recovery mechanism
+Collector A crashes before Kafka accepts	Upstream producer buffer or spool	Producer replay
+Collector A crashes after Kafka accepts	Kafka partition log	Continue downstream consumption
+Collector B crashes	Kafka partition log	Consumer reassignment and offset recovery
+Kafka unavailable	Upstream producer or Collector A storage, if configured	Buffer and retry
+Jaeger unavailable	Kafka, optionally Collector B durable queue	Retry or replay with safe offset management
+Kafka broker disk failure	Surviving partition replicas	Replica recovery and leader failover
+Entire Kafka cluster loses all copies	External archive or retained producer data, if available	Restore or replay
+
+### Q11 — Independent evaluation
+
+The tracing consumer has zero lag. Can you conclude that all Agent operations were correct and all expected evidence exists?
+
+A: No. Zero consumer lag only indicates that the group's committed progress has caught up with the available log.
+
+It does not prove that all expected events were originally produced, that offsets were committed correctly, or that external operations were executed successfully and without duplication.
+
+I would independently compare expected event identities and authorized outcomes against observed telemetry and authoritative backend evidence.
+
+### Q12 — Throughput
+
+Kafka receives 2,000 records per second, but the consumer group processes only 1,500 records per second.
+
+What happens to the backlog over 60 seconds? Would adding consumers necessarily solve this problem?
+
+A: The backlog increases by 500 records per second, resulting in 30,000 outstanding records after 60 seconds.
+
+Adding consumers may improve throughput if there are available partitions and sufficient downstream capacity. However, if all partitions are already assigned or the backend is saturated, adding consumers alone will not solve the problem.
