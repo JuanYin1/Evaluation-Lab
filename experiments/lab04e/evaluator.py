@@ -89,8 +89,8 @@ def evaluate(
             - attempt["sent_at"]
         ) * 1000
 
-    if latency_ms >= 0:
-        observed_delivery_latencies.append(latency_ms)
+        if latency_ms >= 0:
+            observed_delivery_latencies.append(latency_ms)
 
     expected = {
         identity(e)

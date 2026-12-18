@@ -1,0 +1,7 @@
+services:
+  otel-collector:
+    command:
+      - "--config=/etc/otelcol/lab04e.yaml"
+
+    volumes:
+      - ./otel-collector-lab04e.yaml:/etc/otelcol/lab04e.yaml:ro
