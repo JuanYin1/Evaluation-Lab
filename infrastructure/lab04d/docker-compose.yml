@@ -1,4 +1,9 @@
 services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+
+    ports:
+      - "127.0.0.1:8474:8474"
   ingestion-collector:
     image: otel/opentelemetry-collector-contrib:0.120.0
 
