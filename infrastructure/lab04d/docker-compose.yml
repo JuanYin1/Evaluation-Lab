@@ -1,4 +1,21 @@
 services:
+  prometheus:
+    image: prom/prometheus:v3.13.7
+
+    ports:
+      - "127.0.0.1:9090:9090"
+
+    volumes:
+      - ../lab05/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+
+    restart: unless-stopped
+
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.9.0
 
@@ -109,3 +126,4 @@ services:
 
 volumes:
   kafka_data:
+  prometheus-data:
