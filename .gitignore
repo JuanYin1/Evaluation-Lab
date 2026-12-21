@@ -32,3 +32,4 @@ experiments/lab04d/*.db*
 /lab04d-*.jsonl
 
 experiments/lab04e/results/
+experiments/lab05/results/
