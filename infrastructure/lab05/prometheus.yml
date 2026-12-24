@@ -4,6 +4,13 @@ global:
   evaluation_interval: 5s
 
 scrape_configs:
+  - job_name: agent-lab
+
+    metrics_path: /metrics
+
+    static_configs:
+      - targets:
+          - agent-metrics:9464
 
   - job_name: prometheus
 

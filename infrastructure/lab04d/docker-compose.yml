@@ -1,4 +1,11 @@
 services:
+  agent-metrics:
+    build:
+      context: ../../experiments/lab05b
+
+    ports:
+      - "127.0.0.1:8002:8002"
+      - "127.0.0.1:9464:9464"
   prometheus:
     image: prom/prometheus:v3.13.7
 
