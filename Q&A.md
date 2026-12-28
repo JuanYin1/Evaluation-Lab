@@ -553,3 +553,55 @@ What happens to the backlog over 60 seconds? Would adding consumers necessarily 
 A: The backlog increases by 500 records per second, resulting in 30,000 outstanding records after 60 seconds.
 
 Adding consumers may improve throughput if there are available partitions and sufficient downstream capacity. However, if all partitions are already assigned or the backend is saturated, adding consumers alone will not solve the problem.
+
+
+# difference
+- Monitoring: Is something going wrong?
+- Observability: Why is it going wrong?
+- Evaluation: Is the system doing the correct thing?
+- Alerting: Does someone need to intervene?
+- Control: What action should the system take?
+- Recovery: How can the system safely resume?
+
+
+# measurement system 
+Tool Execution Success Rate	工具是否成功执行
+Semantic Correctness Rate	结果是否满足任务语义
+Task Completion Rate	最终任务是否正确完成
+Failure Detection Recall	已知故障有多少被检测到
+Root Cause Accuracy	根因分类是否正确
+Recovery Success Rate	故障是否得到正确恢复
+Mean Time to Detect	发现故障所需时间
+Mean Time to Diagnose	定位故障所需时间
+Telemetry Completeness	诊断所需证据是否完整
+
+# Failure mode categorization
+ID|	Layer	|Failure Mode
+F01	Specification	Ambiguous Intent
+F02	Specification	Missing Constraint
+F03	Planning	Invalid Plan
+F04	Planning	Premature Termination
+F05	Planning	Unbounded Retry
+F06	Orchestration	Invalid State Transition
+F07	Orchestration	Duplicate Execution
+F08	Orchestration	Inter-Agent Misalignment
+F09	Orchestration	Stale Context
+F10	Tool	Invalid Invocation
+F11	Tool	Ambiguous Tool Contract
+F12	Tool	Semantic Result Error
+F13	Tool	Tool Output Misinterpretation
+F14	Infrastructure	Timeout
+F15	Infrastructure	Network Partition
+F16	Infrastructure	Resource Exhaustion
+F17	Infrastructure	Authentication Failure
+F18	Infrastructure	Data Inconsistency
+F19	Observability	Missing Span
+F20	Observability	Duplicate Telemetry
+F21	Observability	Out-of-Order Telemetry
+F22	Observability	Broken Trace Correlation
+F23	Observability	Delayed Telemetry
+F24	Evaluation	False Positive
+F25	Evaluation	False Negative
+F26	Evaluation	Incorrect Root Cause
+F27	Evaluation	Insufficient Evidence
+F28	Evaluation	Oracle or Specification Error
